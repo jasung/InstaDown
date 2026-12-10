@@ -14,8 +14,8 @@ android {
         applicationId = "com.codex.indown"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.3.4"
+        versionCode = 19
+        versionName = "0.3.6"
     }
 
     buildFeatures {
@@ -53,8 +53,8 @@ tasks.register("exportReleaseApk") {
         val outputDir = rootProject.layout.projectDirectory.dir("apks").asFile
         outputDir.mkdirs()
 
-        val versionName = android.defaultConfig.versionName ?: "0.3.4"
-        val versionCode = android.defaultConfig.versionCode ?: 17
+        val versionName = android.defaultConfig.versionName ?: "0.3.6"
+        val versionCode = android.defaultConfig.versionCode ?: 19
         val targetApk = outputDir.resolve("InstaDown-v$versionName-build$versionCode.apk")
         sourceApk.copyTo(targetApk, overwrite = true)
 

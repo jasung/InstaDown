@@ -54,9 +54,10 @@ class MediaDownloader(
             }
 
             val body = response.body ?: error("파일 응답이 비어 있습니다.")
-            val contentType = response.header("Content-Type").orEmpty().substringBefore(";")
+            val contentType = response.header("Content-Type").orEmpty()
+                .substringBefore(";").trim().lowercase(Locale.US)
             if (!isMediaResponse(contentType, item)) {
-                error("이미지나 영상 응답이 아닙니다: ${contentType.ifBlank { "알 수 없음" }}")
+                error("다운로드할 수 없는 미디어 응답입니다: ${contentType.ifBlank { "알 수 없음" }}")
             }
             val extension = extensionFor(item, contentType)
             val mimeType = mimeTypeFor(item, contentType, extension)
@@ -184,15 +185,16 @@ class MediaDownloader(
             mimeType.startsWith("video/") ||
             extension == "mp4" ||
             extension == "mov"
+}
 
-    private fun isMediaResponse(
-        contentType: String,
-        item: MediaItem,
-    ): Boolean {
-        if (contentType.startsWith("image/") || contentType.startsWith("video/")) return true
-        if (contentType.isBlank() || contentType == "application/octet-stream") {
-            return item.kind == MediaKind.Image || item.kind == MediaKind.Video
-        }
-        return false
+internal fun isMediaResponse(
+    contentType: String,
+    item: MediaItem,
+): Boolean {
+    if (contentType.startsWith("video/")) return true
+    if (contentType.startsWith("image/")) return item.kind != MediaKind.Video
+    if (contentType.isBlank() || contentType == "application/octet-stream") {
+        return item.kind == MediaKind.Image || item.kind == MediaKind.Video
     }
+    return false
 }

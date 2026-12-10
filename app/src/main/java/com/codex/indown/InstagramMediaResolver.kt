@@ -16,7 +16,7 @@ class InstagramMediaResolver(
     private val client: OkHttpClient = InDownHttp.client,
 ) {
     suspend fun resolve(input: String): ResolvedMedia = withContext(Dispatchers.IO) {
-        val pageUrl = extractFirstUrl(input)
+        val pageUrl = extractFirstUrl(input)?.replace("/reels/", "/reel/")
             ?: throw IllegalArgumentException("링크를 찾지 못했습니다.")
         val shortcode = shortcodeFrom(pageUrl)
 
@@ -35,7 +35,7 @@ class InstagramMediaResolver(
             }
         }
         if (selected.values.none { it.kind == MediaKind.Video } && shortcode != null) {
-            val mirrorResolved = runCatching { resolveMirrorVideo(shortcode) }
+            val mirrorResolved = runCatching { resolveMirrorVideo(pageUrl, shortcode) }
                 .onFailure { error -> lastFailure = error }
                 .getOrDefault(ResolvedMedia(emptyList()))
             mirrorResolved.items.forEach { item ->
@@ -51,6 +51,17 @@ class InstagramMediaResolver(
             directResolved.items.forEach { item ->
                 putPreferredMedia(selected, item)
             }
+        }
+
+        if (pathSegments(pageUrl).contains("reel")) {
+            val videos = selected.values.filter { it.kind == MediaKind.Video }
+            if (videos.isEmpty()) {
+                throw IOException(
+                    "릴스 원본 영상 주소를 찾지 못했습니다. 썸네일 이미지는 영상으로 저장할 수 없습니다.",
+                    lastFailure,
+                )
+            }
+            return@withContext ResolvedMedia(items = videos, postInfo = postInfo)
         }
 
         if (selected.isEmpty() && !postInfo.hasContent) {
@@ -185,10 +196,13 @@ class InstagramMediaResolver(
         )
     }
 
-    private fun resolveMirrorVideo(shortcode: String): ResolvedMedia {
+    private fun resolveMirrorVideo(pageUrl: String, shortcode: String): ResolvedMedia {
+        val isPost = "p" in pathSegments(pageUrl)
+        val slide = if (isPost) queryParam(pageUrl, "img_index")?.toIntOrNull()?.takeIf { it > 0 } else null
+        val path = if (isPost) "p/$shortcode/${slide ?: ""}" else "reel/$shortcode/"
         val request = Request.Builder()
-            .url("https://www.vxinstagram.com/reel/$shortcode/")
-            .header("User-Agent", InstagramUserAgent)
+            .url("https://oginstagram.com/$path")
+            .header("User-Agent", "TelegramBot (like TwitterBot)")
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .build()
 
@@ -197,7 +211,7 @@ class InstagramMediaResolver(
                 throw IOException("보조 미디어 응답에 실패했습니다: HTTP ${response.code}")
             }
             val html = response.body?.string() ?: throw IOException("보조 미디어 응답 본문이 비어 있습니다.")
-            parseMirrorHtml(html)
+            parseMirrorHtml(html, shortcode, slide)
         }
     }
 
@@ -229,14 +243,27 @@ class InstagramMediaResolver(
         }
     }
 
-    private fun parseMirrorHtml(html: String): ResolvedMedia {
+    private fun parseMirrorHtml(html: String, shortcode: String, slide: Int?): ResolvedMedia {
         val output = LinkedHashMap<String, MediaItem>()
-        metaTagRegex.findAll(html).forEach { match ->
-            val tag = match.value
+        val offloadPath = Regex("/offload/${Regex.escape(shortcode)}/${slide?.toString() ?: "[0-9]+"}")
+        val tags = metaTagRegex.findAll(html).map { it.value }.toList()
+        val hasVideoType = tags.any { tag ->
+            attr(tag, "property").equals("og:video:type", ignoreCase = true) &&
+                attr(tag, "content").equals("video/mp4", ignoreCase = true)
+        }
+        tags.forEach { tag ->
             val key = attr(tag, "property") ?: attr(tag, "name") ?: return@forEach
             if (key.lowercase(Locale.US) !in mirrorVideoMetaKeys) return@forEach
             val content = attr(tag, "content") ?: return@forEach
-            addMedia(content, "mirror", output)
+            val uri = runCatching { URI(content) }.getOrNull()
+            if (hasVideoType && uri?.scheme == "https" && uri.host == "oginstagram.com" &&
+                uri.path.orEmpty().matches(offloadPath) &&
+                queryParam(content, "thumbnail") == null
+            ) {
+                putPreferredMedia(output, MediaItem(url = content, kind = MediaKind.Video, source = "mirror"))
+            } else {
+                addMedia(content, "mirror", output)
+            }
         }
         return ResolvedMedia(output.values.filter { item -> item.kind == MediaKind.Video })
     }
@@ -421,10 +448,10 @@ class InstagramMediaResolver(
         node: JSONObject,
         output: LinkedHashMap<String, MediaItem>,
     ) {
-        val type = node.stringOrNull("__typename").orEmpty()
-        val videoUrl = node.stringOrNull("video_url")
-        if (type == "GraphVideo" && videoUrl != null) {
-            addMedia(videoUrl, "sidecar", output, previewOverride = bestSidecarImageUrl(node))
+        if (node.optBoolean("is_video") || node.stringOrNull("__typename") == "GraphVideo") {
+            node.stringOrNull("video_url")?.let { videoUrl ->
+                addMedia(videoUrl, "sidecar", output, previewOverride = bestSidecarImageUrl(node))
+            }
             return
         }
 
@@ -625,15 +652,8 @@ class InstagramMediaResolver(
             ?.trimEnd('.', ',', ')', ']', '"', '\'')
             ?: input.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
 
-    private fun attemptUrls(url: String): List<String> {
-        val normalized = url.replace("/reels/", "/reel/")
-        return listOfNotNull(
-            url,
-            normalized,
-            embedUrl(url),
-            embedUrl(normalized),
-        ).distinct()
-    }
+    private fun attemptUrls(url: String): List<String> =
+        listOfNotNull(url, embedUrl(url)).distinct()
 
     private fun embedUrl(url: String): String? {
         val pathSegments = pathSegments(url)

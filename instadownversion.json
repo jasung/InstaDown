@@ -1,11 +1,11 @@
 {
-  "versionName": "0.3.4",
-  "versionCode": 17,
-  "apkUrl": "https://github.com/jasung/InstaDown/releases/download/v0.3.4-build17/InstaDown-v0.3.4-build17.apk",
+  "versionName": "0.3.6",
+  "versionCode": 19,
+  "apkUrl": "https://github.com/jasung/InstaDown/releases/download/v0.3.6-build19/InstaDown-v0.3.6-build19.apk",
   "message": "새 버전이 있습니다.",
   "releaseNotes": [
-    "여러 장 이미지 게시물 인식을 개선했습니다.",
-    "릴스 영상 미리보기 인식을 보강했습니다."
+    "사진과 영상이 섞인 게시물에서 영상이 다운로드 목록에 빠지던 문제를 수정했습니다.",
+    "공유 링크로 선택한 항목의 영상과 릴스 원본 영상을 더 잘 찾도록 개선했습니다."
   ],
   "required": false
 }
